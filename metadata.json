@@ -1,0 +1,6 @@
+{
+  "name": "TeaGST",
+  "description": "Monthly GST sales register for tea leaf sellers with automatic 2.5% CGST/SGST calculation, top summary totals, and Excel export for GST return filing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
