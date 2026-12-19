@@ -4,7 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GstCalculator
+import com.example.data.ItcMonthRecord
+import com.example.data.ItcReconciliation
 import com.example.data.MonthSummary
+import com.example.data.PurchaseItcEntry
 import com.example.data.SaleEntry
 import com.example.data.SalesRepository
 import com.example.data.SellerProfile
@@ -90,6 +93,44 @@ class SalesViewModel(
                 initialValue = UiState.Loading,
             )
 
+    val itcMonthRecord: StateFlow<ItcMonthRecord?> =
+        combine(_selectedMonthKey, _retryTrigger) { monthKey, _ -> monthKey }
+            .flatMapLatest { monthKey ->
+                repository.observeItcMonth(currentUserId, monthKey)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        Log.w(TAG, "Error observing ITC record for $monthKey", firestoreError ?: error)
+                        emit(null)
+                    }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = null,
+            )
+
+    val purchases: StateFlow<List<PurchaseItcEntry>> =
+        combine(_selectedMonthKey, _retryTrigger) { monthKey, _ -> monthKey }
+            .flatMapLatest { monthKey ->
+                repository.observePurchasesForMonth(currentUserId, monthKey)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        Log.w(TAG, "Error observing purchases for $monthKey", firestoreError ?: error)
+                        emit(emptyList())
+                    }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList(),
+            )
+
     val filteredSales: StateFlow<List<SaleEntry>> =
         combine(salesState, _searchQuery) { state, query ->
             val list = (state as? UiState.Success)?.data.orEmpty()
@@ -120,6 +161,15 @@ class SalesViewModel(
             initialValue = MonthSummary(),
         )
 
+    val itcReconciliation: StateFlow<ItcReconciliation> =
+        combine(monthSummary, itcMonthRecord, purchases) { summary, itcRec, purchaseList ->
+            GstCalculator.computeItcReconciliation(summary, itcRec, purchaseList)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = ItcReconciliation(),
+        )
+
     fun shiftMonth(delta: Int) {
         _selectedMonthKey.value = GstCalculator.shiftMonth(_selectedMonthKey.value, delta)
     }
@@ -146,8 +196,13 @@ class SalesViewModel(
 
     fun suggestNextBillNo(): String {
         val currentEntries = (salesState.value as? UiState.Success)?.data.orEmpty()
-        val prefix = sellerProfile.value?.billPrefix ?: "TL-"
+        val prefix = sellerProfile.value?.billPrefix ?: "RS/26-27/"
         return GstCalculator.suggestNextBillNo(currentEntries, prefix)
+    }
+
+    /** Always defaults to today's date when working in the current month (editable via date picker). */
+    fun defaultDateForNewEntry(): String {
+        return GstCalculator.defaultDateForMonth(_selectedMonthKey.value)
     }
 
     fun saveSale(
@@ -204,12 +259,206 @@ class SalesViewModel(
         }
     }
 
+    fun saveItcAndRcm(
+        openingIgst: Double,
+        openingCgst: Double,
+        openingSgst: Double,
+        rcmDate: String,
+        rcmBillNo: String,
+        rcmSupplierName: String,
+        rcmTaxableAmount: Double,
+        rcmIgstAmount: Double,
+        rcmNotes: String,
+        onComplete: (Boolean, String?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveItcMonth(
+                monthKey = _selectedMonthKey.value,
+                openingIgst = openingIgst,
+                openingCgst = openingCgst,
+                openingSgst = openingSgst,
+                rcmDate = rcmDate,
+                rcmBillNo = rcmBillNo,
+                rcmSupplierName = rcmSupplierName,
+                rcmTaxableAmount = rcmTaxableAmount,
+                rcmIgstAmount = rcmIgstAmount,
+                rcmNotes = rcmNotes,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarEvents.tryEmit("ITC & RCM updated.")
+                    onComplete(true, null)
+                },
+                onFailure = { error ->
+                    onComplete(false, error.message ?: "Failed to save ITC details.")
+                },
+            )
+        }
+    }
+
+    fun saveOpeningItc(
+        openingCgst: Double,
+        openingSgst: Double,
+        openingIgst: Double,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val current = itcMonthRecord.value
+        saveItcAndRcm(
+            openingIgst = openingIgst.coerceAtLeast(0.0),
+            openingCgst = openingCgst.coerceAtLeast(0.0),
+            openingSgst = openingSgst.coerceAtLeast(0.0),
+            rcmDate = current?.rcmDate.orEmpty(),
+            rcmBillNo = current?.rcmBillNo.orEmpty(),
+            rcmSupplierName = current?.rcmSupplierName.orEmpty(),
+            rcmTaxableAmount = current?.rcmTaxableAmount ?: 0.0,
+            rcmIgstAmount = current?.rcmIgstAmount ?: 0.0,
+            rcmNotes = current?.rcmNotes.orEmpty(),
+            onComplete = onComplete,
+        )
+    }
+
+    fun saveRcmTaxable(
+        rcmTaxable: Double,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val current = itcMonthRecord.value
+        val safeTaxable = rcmTaxable.coerceAtLeast(0.0)
+        val igst = GstCalculator.calculateRcmIgst(safeTaxable, 5.0)
+        saveItcAndRcm(
+            openingIgst = current?.openingIgst ?: 0.0,
+            openingCgst = current?.openingCgst ?: 0.0,
+            openingSgst = current?.openingSgst ?: 0.0,
+            rcmDate = current?.rcmDate?.ifBlank { defaultDateForNewEntry() } ?: defaultDateForNewEntry(),
+            rcmBillNo = current?.rcmBillNo?.ifBlank { "RCM-GTA" } ?: "RCM-GTA",
+            rcmSupplierName = current?.rcmSupplierName?.ifBlank { "Freight Service (GTA)" } ?: "Freight Service (GTA)",
+            rcmTaxableAmount = safeTaxable,
+            rcmIgstAmount = igst,
+            rcmNotes = current?.rcmNotes.orEmpty(),
+            onComplete = onComplete,
+        )
+    }
+
+    fun saveMonthItcDirect(
+        cgstAmount: Double,
+        sgstAmount: Double,
+        igstAmount: Double,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val monthKey = _selectedMonthKey.value
+        val directId = "direct_$monthKey"
+        val safeCgst = cgstAmount.coerceAtLeast(0.0)
+        val safeSgst = sgstAmount.coerceAtLeast(0.0)
+        val safeIgst = igstAmount.coerceAtLeast(0.0)
+        val staleIds = purchases.value.map { it.id }.filter { it.isNotBlank() && it != directId }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePurchase(
+                existingId = directId,
+                monthKey = monthKey,
+                supplierGstin = "",
+                supplierName = "ITC during month",
+                invoiceNo = "MONTH-ITC",
+                invoiceDate = "$monthKey-01",
+                invoiceType = "Direct",
+                placeOfSupply = "",
+                taxableValue = 0.0,
+                igstAmount = safeIgst,
+                cgstAmount = safeCgst,
+                sgstAmount = safeSgst,
+                invoiceValue = safeIgst + safeCgst + safeSgst,
+            )
+            if (result.isSuccess && staleIds.isNotEmpty()) {
+                staleIds.forEach { staleId ->
+                    repository.deletePurchase(staleId)
+                }
+            }
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarEvents.tryEmit("ITC during month updated.")
+                    onComplete(true, null)
+                },
+                onFailure = { error ->
+                    onComplete(false, error.message ?: "Failed to save ITC during month.")
+                },
+            )
+        }
+    }
+
+    fun savePurchase(
+        existingId: String?,
+        supplierGstin: String,
+        supplierName: String,
+        invoiceNo: String,
+        invoiceDate: String,
+        invoiceType: String,
+        placeOfSupply: String,
+        taxableValue: Double,
+        igstAmount: Double,
+        cgstAmount: Double,
+        sgstAmount: Double,
+        invoiceValue: Double,
+        onComplete: (Boolean, String?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePurchase(
+                existingId = existingId,
+                monthKey = _selectedMonthKey.value,
+                supplierGstin = supplierGstin,
+                supplierName = supplierName,
+                invoiceNo = invoiceNo,
+                invoiceDate = invoiceDate,
+                invoiceType = invoiceType,
+                placeOfSupply = placeOfSupply,
+                taxableValue = taxableValue,
+                igstAmount = igstAmount,
+                cgstAmount = cgstAmount,
+                sgstAmount = sgstAmount,
+                invoiceValue = invoiceValue,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarEvents.tryEmit(
+                        if (existingId == null) "Purchase ITC bill added." else "Purchase ITC bill updated."
+                    )
+                    onComplete(true, null)
+                },
+                onFailure = { error ->
+                    onComplete(false, error.message ?: "Failed to save purchase bill.")
+                },
+            )
+        }
+    }
+
+    fun deletePurchase(entry: PurchaseItcEntry, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deletePurchase(entry.id)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarEvents.tryEmit("Purchase bill ${entry.invoiceNo} removed.")
+                    onComplete(true)
+                },
+                onFailure = { error ->
+                    _snackbarEvents.tryEmit(error.message ?: "Unable to delete purchase bill.")
+                    onComplete(false)
+                },
+            )
+        }
+    }
+
     fun saveProfile(
         businessName: String,
         gstin: String,
         address: String,
         defaultRate: Double,
         billPrefix: String,
+        hsnCode: String,
         onComplete: (Boolean, String?) -> Unit,
     ) {
         viewModelScope.launch {
@@ -221,6 +470,7 @@ class SalesViewModel(
                 address = address,
                 defaultRate = defaultRate,
                 billPrefix = billPrefix,
+                hsnCode = hsnCode,
             )
             _isSaving.value = false
             result.fold(

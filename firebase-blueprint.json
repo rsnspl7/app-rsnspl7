@@ -27,7 +27,11 @@
         },
         "billPrefix": {
           "type": "string",
-          "description": "Invoice numbering prefix, e.g. TL-."
+          "description": "Invoice numbering prefix, e.g. RS/26-27/."
+        },
+        "hsnCode": {
+          "type": "string",
+          "description": "Optional HSN code for tea leaves (default 0902)."
         },
         "createdAt": {
           "type": "string",

@@ -220,6 +220,7 @@ class SalesRepository(
         address: String,
         defaultRate: Double,
         billPrefix: String,
+        hsnCode: String = "0902",
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -228,12 +229,14 @@ class SalesRepository(
             val cleanGstin = gstin.trim().uppercase()
             val cleanAddress = address.trim()
             val cleanPrefix = billPrefix.trim()
+            val cleanHsn = hsnCode.trim().ifEmpty { "0902" }
 
             require(cleanName.isNotEmpty() && cleanName.length <= 120) { "Business name must be 1–120 characters." }
             require(cleanGstin.length <= 15) { "GSTIN must be at most 15 characters." }
             require(cleanAddress.length <= 200) { "Address must be under 200 characters." }
             require(defaultRate in 0.0..100_000.0) { "Default rate must be between ₹0 and ₹1,00,000." }
             require(cleanPrefix.length <= 20) { "Bill prefix must be under 20 characters." }
+            require(cleanHsn.length <= 16) { "HSN code must be under 16 characters." }
 
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
@@ -246,6 +249,7 @@ class SalesRepository(
                     "address" to cleanAddress,
                     "defaultRate" to defaultRate,
                     "billPrefix" to cleanPrefix,
+                    "hsnCode" to cleanHsn,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -257,6 +261,7 @@ class SalesRepository(
                     "address" to cleanAddress,
                     "defaultRate" to defaultRate,
                     "billPrefix" to cleanPrefix,
+                    "hsnCode" to cleanHsn,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 docRef.update(updates).await()
@@ -266,6 +271,196 @@ class SalesRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, if (existingProfile == null) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeItcMonth(userId: String, monthKey: String): Flow<ItcMonthRecord?> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val docRef = db.collection("users").document(userId).collection("itcMonths").document(monthKey)
+        val path = docRef.path
+        emitAll(
+            docRef.snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            ItcMonthRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveItcMonth(
+        monthKey: String,
+        openingIgst: Double,
+        openingCgst: Double,
+        openingSgst: Double,
+        rcmDate: String,
+        rcmBillNo: String,
+        rcmSupplierName: String,
+        rcmTaxableAmount: Double,
+        rcmIgstAmount: Double,
+        rcmNotes: String,
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/itcMonths/$monthKey"
+        return try {
+            val uid = requireUserId()
+            require(MONTH_REGEX.matches(monthKey)) { "Invalid reporting month." }
+            require(openingIgst >= 0.0 && openingCgst >= 0.0 && openingSgst >= 0.0) {
+                "Opening ITC values cannot be negative."
+            }
+            require(rcmTaxableAmount >= 0.0 && rcmIgstAmount >= 0.0) {
+                "RCM freight amounts cannot be negative."
+            }
+            val docRef = db.collection("users").document(uid).collection("itcMonths").document(monthKey)
+            docPath = docRef.path
+            val payload = linkedMapOf<String, Any>(
+                "userId" to uid,
+                "monthKey" to monthKey,
+                "openingIgst" to openingIgst,
+                "openingCgst" to openingCgst,
+                "openingSgst" to openingSgst,
+                "rcmDate" to rcmDate.trim().take(10),
+                "rcmBillNo" to rcmBillNo.trim().take(40),
+                "rcmSupplierName" to rcmSupplierName.trim().take(100),
+                "rcmTaxableAmount" to rcmTaxableAmount,
+                "rcmIgstAmount" to rcmIgstAmount,
+                "rcmNotes" to rcmNotes.trim().take(200),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observePurchasesForMonth(userId: String, monthKey: String): Flow<List<PurchaseItcEntry>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val collectionRef = db.collection("users").document(userId).collection("purchases")
+        val path = collectionRef.path
+        emitAll(
+            collectionRef
+                .whereEqualTo("monthKey", monthKey)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PurchaseItcEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedWith(compareBy<PurchaseItcEntry> { it.invoiceDate }.thenBy { it.supplierName })
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun savePurchase(
+        existingId: String?,
+        monthKey: String,
+        supplierGstin: String,
+        supplierName: String,
+        invoiceNo: String,
+        invoiceDate: String,
+        invoiceType: String,
+        placeOfSupply: String,
+        taxableValue: Double,
+        igstAmount: Double,
+        cgstAmount: Double,
+        sgstAmount: Double,
+        invoiceValue: Double,
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/purchases"
+        return try {
+            val uid = requireUserId()
+            val cleanDate = invoiceDate.trim()
+            val cleanMonth = cleanDate.take(7)
+            val cleanSupplier = supplierName.trim()
+            val cleanInvNo = invoiceNo.trim()
+            val cleanGstin = supplierGstin.trim().uppercase()
+
+            require(DATE_REGEX.matches(cleanDate)) { "Enter a valid invoice date (YYYY-MM-DD)." }
+            require(MONTH_REGEX.matches(cleanMonth)) { "Invalid reporting month." }
+            require(cleanSupplier.isNotEmpty() && cleanSupplier.length <= 120) { "Enter supplier name." }
+            require(cleanInvNo.isNotEmpty() && cleanInvNo.length <= 40) { "Enter invoice number." }
+            require(cleanGstin.length <= 15) { "GSTIN must be at most 15 characters." }
+            require(taxableValue >= 0.0 && igstAmount >= 0.0 && cgstAmount >= 0.0 && sgstAmount >= 0.0) {
+                "Amounts cannot be negative."
+            }
+
+            val colRef = db.collection("users").document(uid).collection("purchases")
+            val docRef = if (existingId.isNullOrBlank()) colRef.document() else colRef.document(existingId)
+            docPath = docRef.path
+
+            val resolvedInvoiceValue = if (invoiceValue > 0.0) invoiceValue else (taxableValue + igstAmount + cgstAmount + sgstAmount)
+
+            val payload = linkedMapOf<String, Any>(
+                "userId" to uid,
+                "monthKey" to cleanMonth,
+                "supplierGstin" to cleanGstin,
+                "supplierName" to cleanSupplier,
+                "invoiceNo" to cleanInvNo,
+                "invoiceDate" to cleanDate,
+                "invoiceType" to invoiceType.trim().ifEmpty { "Regular" }.take(30),
+                "placeOfSupply" to placeOfSupply.trim().ifEmpty { "Jharkhand" }.take(50),
+                "taxableValue" to taxableValue,
+                "igstAmount" to igstAmount,
+                "cgstAmount" to cgstAmount,
+                "sgstAmount" to sgstAmount,
+                "invoiceValue" to resolvedInvoiceValue,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePurchase(purchaseId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/purchases/$purchaseId"
+        return try {
+            val uid = requireUserId()
+            require(purchaseId.isNotBlank()) { "Purchase ID missing." }
+            val docRef = db.collection("users").document(uid).collection("purchases").document(purchaseId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

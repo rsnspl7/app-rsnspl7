@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 
@@ -116,28 +118,49 @@ fun AuthScreen(
                 )
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopCenter)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                 ) {
+                    Text(
+                        text = "RAJESH",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp,
+                            letterSpacing = 1.8.sp,
+                        ),
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF1D4431),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.size(40.dp),
+                        shape = CircleShape,
+                        color = Color(0xFF18432F),
+                        shadowElevation = 6.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFC9A44C)),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_teagst_fg_1797612031166),
+                            painter = painterResource(id = R.drawable.img_rajesh_tea_leaf_1797616788070),
                             contentDescription = stringResource(R.string.cd_app_logo),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.4f
+                                    scaleY = 1.4f
+                                },
                             contentScale = ContentScale.Crop,
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "STORE",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp,
+                            letterSpacing = 1.8.sp,
+                        ),
                         color = Color.White,
                     )
                 }

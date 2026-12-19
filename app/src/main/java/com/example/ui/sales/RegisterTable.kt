@@ -6,18 +6,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,198 +35,339 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GstCalculator
-import com.example.data.MonthSummary
+import com.example.data.ItcMonthRecord
 import com.example.data.SaleEntry
 import com.example.ui.theme.LedgerNumberStyle
-import com.example.ui.theme.TeaGstThemeDefaults
 
-private val COL_SL_W = 44.dp
-private val COL_DATE_W = 92.dp
-private val COL_BILL_W = 96.dp
-private val COL_QTY_W = 86.dp
-private val COL_RATE_W = 86.dp
-private val COL_TAXABLE_W = 110.dp
-private val COL_CGST_W = 94.dp
-private val COL_SGST_W = 94.dp
-private val COL_TOTAL_W = 114.dp
-private val COL_BUYER_W = 152.dp
-private val TOTAL_TABLE_WIDTH = COL_SL_W + COL_DATE_W + COL_BILL_W + COL_QTY_W +
-    COL_RATE_W + COL_TAXABLE_W + COL_CGST_W + COL_SGST_W + COL_TOTAL_W + COL_BUYER_W + 9.dp
+// Extra columns revealed by horizontal scrolling (while SL..TAXABLE ALWAYS fit full mobile width!)
+private val COL_CGST_W = 86.dp
+private val COL_SGST_W = 86.dp
+private val COL_IGST_W = 90.dp
+private val COL_TOTAL_W = 108.dp
+private val COL_ACTIONS_W = 98.dp
+
+private data class SheetPalette(
+    val headerBg: Color,
+    val headerText: Color,
+    val rowEven: Color,
+    val rowOdd: Color,
+    val gridBorder: Color,
+    val dataText: Color,
+    val mutedText: Color,
+    val accentText: Color,
+    val rcmText: Color,
+)
+
+private fun lightSheetPalette() = SheetPalette(
+    headerBg = Color(0xFFF3F4F3),
+    headerText = Color(0xFF1A1E1B),
+    rowEven = Color(0xFFFFFFFF),
+    rowOdd = Color(0xFFF8F9F8),
+    gridBorder = Color(0xFFD0D5D1),
+    dataText = Color(0xFF1A1E1B),
+    mutedText = Color(0xFF5A625C),
+    accentText = Color(0xFF145334),
+    rcmText = Color(0xFFB3261E),
+)
+
+private fun darkSheetPalette() = SheetPalette(
+    headerBg = Color(0xFF212622),
+    headerText = Color(0xFFECEFEC),
+    rowEven = Color(0xFF171B18),
+    rowOdd = Color(0xFF1D221E),
+    gridBorder = Color(0xFF39413B),
+    dataText = Color(0xFFECEFEC),
+    mutedText = Color(0xFF9EA8A0),
+    accentText = Color(0xFF81C995),
+    rcmText = Color(0xFFFF8A80),
+)
 
 @Composable
 fun RegisterSpreadsheetTable(
     entries: List<SaleEntry>,
-    summary: MonthSummary,
+    itcRecord: ItcMonthRecord?,
+    onEditRcm: () -> Unit,
     onEditSale: (SaleEntry) -> Unit,
+    onDeleteSale: (SaleEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hScroll = rememberScrollState()
-    val ledger = TeaGstThemeDefaults.ledgerColors
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sp = if (isDark) darkSheetPalette() else lightSheetPalette()
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .border(1.dp, borderColor, MaterialTheme.shapes.medium)
-            .testTag("sales_register_table"),
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Box(modifier = Modifier.horizontalScroll(hScroll)) {
-            Column {
-                // Header row with exact requested column order
-                Row(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .background(MaterialTheme.colorScheme.primary),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HeaderCell("Sl\nNo", COL_SL_W, TextAlign.Center)
-                    HeaderDivider()
-                    HeaderCell("Date", COL_DATE_W, TextAlign.Center)
-                    HeaderDivider()
-                    HeaderCell("Bill No", COL_BILL_W, TextAlign.Start)
-                    HeaderDivider()
-                    HeaderCell("Qty\n(kg)", COL_QTY_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("Rate\n(₹/kg)", COL_RATE_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("Taxable\nAmt (₹)", COL_TAXABLE_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("CGST\n@ 2.5%", COL_CGST_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("SGST\n@ 2.5%", COL_SGST_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("Total\nAmt (₹)", COL_TOTAL_W, TextAlign.End)
-                    HeaderDivider()
-                    HeaderCell("Party / Buyer", COL_BUYER_W, TextAlign.Start)
-                }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isWide = maxWidth >= 600.dp
+        val fitWidth = (maxWidth - 2.dp).coerceAtLeast(330.dp)
+        // Matched large font across BOTH the top ITC matrix and entered register data!
+        val cellFont = if (isWide) 18.sp else 16.sp
+        val headerFont = if (isWide) 13.5.sp else 11.sp
+        val cellPad = 2.dp
 
-                // Pinned TOP SUMMARY TOTALS ROW right beneath the column header
-                Row(
-                    modifier = Modifier
-                        .height(46.dp)
-                        .background(ledger.summaryStrip)
-                        .testTag("table_top_summary_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SummaryCell(
-                        topText = "SUM",
-                        bottomText = "${summary.invoiceCount} inv",
-                        width = COL_SL_W + COL_DATE_W + 1.dp,
-                        align = TextAlign.Center,
-                        dividerColor = ledger.summaryStripBorder,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryCell(
-                        topText = "GST Total",
-                        bottomText = GstCalculator.formatInr(summary.totalGst),
-                        width = COL_BILL_W,
-                        align = TextAlign.Start,
-                        dividerColor = ledger.summaryStripBorder,
-                        accent = true,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = GstCalculator.formatQty(summary.totalQtyKg),
-                        width = COL_QTY_W,
-                        align = TextAlign.End,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = "—",
-                        width = COL_RATE_W,
-                        align = TextAlign.Center,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = GstCalculator.formatInr(summary.totalTaxable, includeSymbol = false),
-                        width = COL_TAXABLE_W,
-                        align = TextAlign.End,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = GstCalculator.formatInr(summary.totalCgst, includeSymbol = false),
-                        width = COL_CGST_W,
-                        align = TextAlign.End,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = GstCalculator.formatInr(summary.totalSgst, includeSymbol = false),
-                        width = COL_SGST_W,
-                        align = TextAlign.End,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryMonoCell(
-                        text = GstCalculator.formatInr(summary.grandTotal),
-                        width = COL_TOTAL_W,
-                        align = TextAlign.End,
-                        highlight = true,
-                    )
-                    VerticalDivider(color = ledger.summaryStripBorder, modifier = Modifier.fillMaxHeight())
-                    SummaryCell(
-                        topText = "${summary.invoiceCount} Bills",
-                        bottomText = "CGST+SGST 5%",
-                        width = COL_BUYER_W,
-                        align = TextAlign.Start,
-                        dividerColor = ledger.summaryStripBorder,
-                    )
-                }
-                HorizontalDivider(thickness = 1.5.dp, color = ledger.summaryStripBorder)
+        // Tight proportional widths so SL, DATE, INV NO, QTY, RATE, and TAXABLE ALL fit 100% on phone!
+        val colSlW = fitWidth * 0.085f
+        val colDateW = fitWidth * 0.165f
+        val colBillW = fitWidth * 0.185f
+        val colQtyW = fitWidth * 0.12f
+        val colRateW = fitWidth * 0.125f
+        val colTaxableW = (fitWidth - colSlW - colDateW - colBillW - colQtyW - colRateW - 5.dp)
+            .coerceAtLeast(88.dp)
 
-                // Scrollable data rows (tap any row to edit/delete)
-                LazyColumn(
-                    modifier = Modifier.width(TOTAL_TABLE_WIDTH),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 84.dp),
-                ) {
-                    itemsIndexed(
-                        items = entries,
-                        key = { _, item -> item.id.ifBlank { "${item.date}_${item.billNo}" } },
-                    ) { index, entry ->
-                        val rowBg = if (index % 2 == 1) ledger.tableZebra else MaterialTheme.colorScheme.surface
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .background(rowBg)
-                                .clickable { onEditSale(entry) }
-                                .testTag("sale_row_${index}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MonoDataCell((index + 1).toString(), COL_SL_W, TextAlign.Center, muted = true)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatDisplayDate(entry.date), COL_DATE_W, TextAlign.Center)
-                            RowDivider(borderColor)
-                            TextDataCell(entry.billNo, COL_BILL_W, bold = true)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatQty(entry.qtyKg), COL_QTY_W, TextAlign.End)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatInr(entry.rate, false), COL_RATE_W, TextAlign.End)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatInr(entry.taxableAmount, false), COL_TAXABLE_W, TextAlign.End)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatInr(entry.cgstAmount, false), COL_CGST_W, TextAlign.End, muted = true)
-                            RowDivider(borderColor)
-                            MonoDataCell(GstCalculator.formatInr(entry.sgstAmount, false), COL_SGST_W, TextAlign.End, muted = true)
-                            RowDivider(borderColor)
-                            MonoDataCell(
-                                text = GstCalculator.formatInr(entry.totalAmount, false),
-                                width = COL_TOTAL_W,
-                                align = TextAlign.End,
-                                bold = true,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            RowDivider(borderColor)
-                            TextDataCell(entry.buyerName.ifBlank { "—" }, COL_BUYER_W, muted = entry.buyerName.isBlank())
+        val colCgstW = COL_CGST_W
+        val colSgstW = COL_SGST_W
+        val colIgstW = COL_IGST_W
+
+        val totalTableWidth = colSlW + colDateW + colBillW + colQtyW + colRateW +
+            colTaxableW + colCgstW + colSgstW + colIgstW + COL_TOTAL_W + COL_ACTIONS_W + 10.dp
+
+        val rcmTaxable = itcRecord?.rcmTaxableAmount ?: 0.0
+        val rcmIgst = itcRecord?.rcmIgstAmount ?: 0.0
+        val rcmDate = itcRecord?.rcmDate.orEmpty()
+        val rcmBill = itcRecord?.rcmBillNo?.ifBlank { "RCM" } ?: "RCM"
+        val rcmTotal = rcmTaxable + rcmIgst
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .border(1.dp, sp.gridBorder, MaterialTheme.shapes.medium)
+                .testTag("sales_register_table"),
+            color = sp.rowEven,
+        ) {
+            Box(modifier = Modifier.horizontalScroll(hScroll)) {
+                Column {
+                    // Clean plain neutral header row
+                    Row(
+                        modifier = Modifier
+                            .width(totalTableWidth)
+                            .height(44.dp)
+                            .background(sp.headerBg),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HeaderCell("SL", colSlW, TextAlign.Center, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("DATE", colDateW, TextAlign.Center, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("INV NO", colBillW, TextAlign.Start, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("QTY", colQtyW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("RATE", colRateW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("TAXABLE", colTaxableW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("CGST\n2.5%", colCgstW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("SGST\n2.5%", colSgstW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("OUTPUT\nIGST", colIgstW, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("TOTAL", COL_TOTAL_W, TextAlign.End, headerFont, cellPad, sp.headerText)
+                        HeaderDivider(sp.gridBorder)
+                        HeaderCell("EDIT /\nDEL", COL_ACTIONS_W, TextAlign.Center, headerFont, cellPad, sp.headerText)
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = sp.gridBorder)
+
+                    // Scrollable rows starting with Sl No 0 (RCM Freight GTA)
+                    LazyColumn(
+                        modifier = Modifier.width(totalTableWidth),
+                        contentPadding = PaddingValues(bottom = 12.dp),
+                    ) {
+                        item(key = "rcm_sl_0") {
+                            Row(
+                                modifier = Modifier
+                                    .width(totalTableWidth)
+                                    .heightIn(min = 54.dp)
+                                    .background(sp.rowOdd)
+                                    .clickable { onEditRcm() }
+                                    .testTag("rcm_row_0"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MonoDataCell("0", colSlW, TextAlign.Center, cellFont, cellPad, bold = true, color = sp.rcmText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = if (rcmDate.isNotBlank()) GstCalculator.formatCompactDate(rcmDate) else "RCM",
+                                    width = colDateW,
+                                    align = TextAlign.Center,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.rcmText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                TextDataCell(
+                                    text = if (rcmTaxable > 0.0 || rcmIgst > 0.0) rcmBill else "GTA",
+                                    width = colBillW,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.rcmText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell("GTA", colQtyW, TextAlign.End, cellFont, cellPad, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell("5%", colRateW, TextAlign.End, cellFont, cellPad, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = if (rcmTaxable > 0.0) GstCalculator.formatInrSmart(rcmTaxable, false) else "Enter",
+                                    width = colTaxableW,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.rcmText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell("—", colCgstW, TextAlign.End, cellFont, cellPad, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell("—", colSgstW, TextAlign.End, cellFont, cellPad, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = if (rcmIgst > 0.0) GstCalculator.formatInrSmart(rcmIgst, false) else "0",
+                                    width = colIgstW,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = rcmIgst > 0.0,
+                                    color = sp.rcmText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = GstCalculator.formatInrSmart(rcmTotal, false),
+                                    width = COL_TOTAL_W,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.dataText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                Box(
+                                    modifier = Modifier.width(COL_ACTIONS_W),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    IconButton(
+                                        onClick = onEditRcm,
+                                        modifier = Modifier.testTag("edit_rcm_row_0"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Edit RCM taxable amount",
+                                            tint = sp.mutedText,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = sp.gridBorder)
                         }
-                        HorizontalDivider(color = borderColor)
+
+                        itemsIndexed(
+                            items = entries,
+                            key = { _, item -> item.id.ifBlank { "${item.date}_${item.billNo}" } },
+                        ) { index, entry ->
+                            val rowBg = if (index % 2 == 1) sp.rowOdd else sp.rowEven
+                            Row(
+                                modifier = Modifier
+                                    .width(totalTableWidth)
+                                    .heightIn(min = 54.dp)
+                                    .background(rowBg)
+                                    .clickable { onEditSale(entry) }
+                                    .testTag("sale_row_$index"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MonoDataCell((index + 1).toString(), colSlW, TextAlign.Center, cellFont, cellPad, bold = true, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(GstCalculator.formatCompactDate(entry.date), colDateW, TextAlign.Center, cellFont, cellPad, color = sp.dataText)
+                                RowDivider(sp.gridBorder)
+                                TextDataCell(GstCalculator.formatCompactBillNo(entry.billNo), colBillW, cellFont, cellPad, bold = true, color = sp.dataText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(GstCalculator.formatQty(entry.qtyKg), colQtyW, TextAlign.End, cellFont, cellPad, bold = true, color = sp.dataText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(GstCalculator.formatRateClean(entry.rate), colRateW, TextAlign.End, cellFont, cellPad, color = sp.dataText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = GstCalculator.formatInrSmart(entry.taxableAmount, false),
+                                    width = colTaxableW,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.accentText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = GstCalculator.formatInrSmart(entry.cgstAmount, false),
+                                    width = colCgstW,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.dataText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = GstCalculator.formatInrSmart(entry.sgstAmount, false),
+                                    width = colSgstW,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.dataText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell("—", colIgstW, TextAlign.End, cellFont, cellPad, color = sp.mutedText)
+                                RowDivider(sp.gridBorder)
+                                MonoDataCell(
+                                    text = GstCalculator.formatInr(entry.totalAmount, false),
+                                    width = COL_TOTAL_W,
+                                    align = TextAlign.End,
+                                    fontSize = cellFont,
+                                    hPad = cellPad,
+                                    bold = true,
+                                    color = sp.accentText,
+                                )
+                                RowDivider(sp.gridBorder)
+                                Row(
+                                    modifier = Modifier.width(COL_ACTIONS_W),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(
+                                        onClick = { onEditSale(entry) },
+                                        modifier = Modifier.testTag("edit_sale_row_$index"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Edit ${entry.billNo}",
+                                            tint = sp.accentText,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteSale(entry) },
+                                        modifier = Modifier.testTag("delete_sale_row_$index"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Delete ${entry.billNo}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = sp.gridBorder)
+                        }
                     }
                 }
             }
@@ -227,26 +376,35 @@ fun RegisterSpreadsheetTable(
 }
 
 @Composable
-private fun HeaderCell(text: String, width: Dp, align: TextAlign) {
+private fun HeaderCell(
+    text: String,
+    width: Dp,
+    align: TextAlign,
+    fontSize: TextUnit,
+    hPad: Dp,
+    color: Color,
+) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(
             fontWeight = FontWeight.Bold,
-            lineHeight = 13.sp,
+            fontSize = fontSize,
+            lineHeight = (fontSize.value + 2f).sp,
         ),
-        color = MaterialTheme.colorScheme.onPrimary,
+        color = color,
         textAlign = align,
         maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .width(width)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = hPad),
     )
 }
 
 @Composable
-private fun HeaderDivider() {
+private fun HeaderDivider(color: Color) {
     VerticalDivider(
-        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+        color = color,
         modifier = Modifier.fillMaxHeight(),
     )
 }
@@ -255,70 +413,7 @@ private fun HeaderDivider() {
 private fun RowDivider(color: Color) {
     VerticalDivider(
         color = color,
-        modifier = Modifier.height(48.dp),
-    )
-}
-
-@Composable
-private fun SummaryCell(
-    topText: String,
-    bottomText: String,
-    width: Dp,
-    align: TextAlign,
-    dividerColor: Color,
-    accent: Boolean = false,
-) {
-    Column(
-        modifier = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp),
-        horizontalAlignment = when (align) {
-            TextAlign.Center -> Alignment.CenterHorizontally
-            TextAlign.End -> Alignment.End
-            else -> Alignment.Start
-        },
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = topText,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-            ),
-            color = if (accent) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = bottomText,
-            style = LedgerNumberStyle.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun SummaryMonoCell(
-    text: String,
-    width: Dp,
-    align: TextAlign,
-    highlight: Boolean = false,
-) {
-    Text(
-        text = text,
-        style = LedgerNumberStyle.copy(
-            fontWeight = FontWeight.Bold,
-            fontSize = if (highlight) 12.sp else 11.5.sp,
-        ),
-        color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        textAlign = align,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp),
+        modifier = Modifier.height(54.dp),
     )
 }
 
@@ -327,22 +422,24 @@ private fun MonoDataCell(
     text: String,
     width: Dp,
     align: TextAlign,
+    fontSize: TextUnit,
+    hPad: Dp,
+    color: Color,
     bold: Boolean = false,
-    muted: Boolean = false,
-    color: Color? = null,
 ) {
     Text(
         text = text,
         style = LedgerNumberStyle.copy(
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = fontSize,
         ),
-        color = color ?: if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        color = color,
         textAlign = align,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .width(width)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = hPad),
     )
 }
 
@@ -350,19 +447,22 @@ private fun MonoDataCell(
 private fun TextDataCell(
     text: String,
     width: Dp,
+    fontSize: TextUnit,
+    hPad: Dp,
+    color: Color,
     bold: Boolean = false,
-    muted: Boolean = false,
 ) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall.copy(
-            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            fontSize = fontSize,
         ),
-        color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .width(width)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = hPad),
     )
 }

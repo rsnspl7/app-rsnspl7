@@ -30,7 +30,7 @@ val JetBrainsMonoFontFamily = FontFamily(
 )
 
 val LedgerNumberStyle = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
+    fontFamily = PlusJakartaSansFontFamily,
     fontFeatureSettings = "tnum",
     fontWeight = FontWeight.Medium,
     fontSize = 12.sp,

@@ -39,6 +39,7 @@ service cloud.firestore {
              data.defaultRate <= 100000 &&
              data.billPrefix is string &&
              data.billPrefix.size() <= 20 &&
+             (!('hsnCode' in data) || (data.hsnCode is string && data.hsnCode.size() <= 16)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -92,7 +93,7 @@ service cloud.firestore {
                          'userId', 'businessName', 'defaultRate', 'billPrefix', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'businessName', 'gstin', 'address', 'defaultRate', 'billPrefix', 'createdAt', 'updatedAt'
+                         'userId', 'businessName', 'gstin', 'address', 'defaultRate', 'billPrefix', 'hsnCode', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidSellerProfile(incoming());
 
@@ -102,7 +103,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'businessName', 'gstin', 'address', 'defaultRate', 'billPrefix', 'updatedAt'
+                         'businessName', 'gstin', 'address', 'defaultRate', 'billPrefix', 'hsnCode', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -139,6 +140,81 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(saleId);
+      }
+
+      match /itcMonths/{monthKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$');
+        allow list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$') &&
+                                 incoming().keys().hasAll([
+                                   'userId', 'monthKey',
+                                   'openingIgst', 'openingCgst', 'openingSgst',
+                                   'rcmTaxableAmount', 'rcmIgstAmount',
+                                   'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'userId', 'monthKey',
+                                   'openingIgst', 'openingCgst', 'openingSgst',
+                                   'rcmDate', 'rcmBillNo', 'rcmSupplierName',
+                                   'rcmTaxableAmount', 'rcmIgstAmount', 'rcmNotes',
+                                   'createdAt', 'updatedAt'
+                                 ]) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().monthKey == monthKey &&
+                                 incoming().openingIgst is number && incoming().openingIgst >= 0 && incoming().openingIgst <= 100000000 &&
+                                 incoming().openingCgst is number && incoming().openingCgst >= 0 && incoming().openingCgst <= 100000000 &&
+                                 incoming().openingSgst is number && incoming().openingSgst >= 0 && incoming().openingSgst <= 100000000 &&
+                                 incoming().rcmTaxableAmount is number && incoming().rcmTaxableAmount >= 0 && incoming().rcmTaxableAmount <= 100000000 &&
+                                 incoming().rcmIgstAmount is number && incoming().rcmIgstAmount >= 0 && incoming().rcmIgstAmount <= 20000000 &&
+                                 (!('rcmDate' in incoming()) || (incoming().rcmDate is string && incoming().rcmDate.size() <= 10)) &&
+                                 (!('rcmBillNo' in incoming()) || (incoming().rcmBillNo is string && incoming().rcmBillNo.size() <= 40)) &&
+                                 (!('rcmSupplierName' in incoming()) || (incoming().rcmSupplierName is string && incoming().rcmSupplierName.size() <= 100)) &&
+                                 (!('rcmNotes' in incoming()) || (incoming().rcmNotes is string && incoming().rcmNotes.size() <= 200)) &&
+                                 (!('createdAt' in incoming()) || (incoming().createdAt is timestamp && incoming().createdAt <= request.time)) &&
+                                 incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$');
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(purchaseId) &&
+                                 incoming().keys().hasAll([
+                                   'userId', 'monthKey', 'supplierName', 'invoiceNo', 'invoiceDate',
+                                   'taxableValue', 'igstAmount', 'cgstAmount', 'sgstAmount', 'invoiceValue',
+                                   'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'userId', 'monthKey', 'supplierGstin', 'supplierName',
+                                   'invoiceNo', 'invoiceDate', 'invoiceType', 'placeOfSupply',
+                                   'taxableValue', 'igstAmount', 'cgstAmount', 'sgstAmount', 'invoiceValue',
+                                   'createdAt', 'updatedAt'
+                                 ]) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().monthKey is string && incoming().monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$') &&
+                                 incoming().invoiceDate is string && incoming().invoiceDate.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$') &&
+                                 incoming().invoiceDate[0:7] == incoming().monthKey &&
+                                 incoming().supplierName is string && incoming().supplierName.size() >= 1 && incoming().supplierName.size() <= 120 &&
+                                 incoming().invoiceNo is string && incoming().invoiceNo.size() >= 1 && incoming().invoiceNo.size() <= 40 &&
+                                 (!('supplierGstin' in incoming()) || (incoming().supplierGstin is string && incoming().supplierGstin.size() <= 15)) &&
+                                 (!('invoiceType' in incoming()) || (incoming().invoiceType is string && incoming().invoiceType.size() <= 30)) &&
+                                 (!('placeOfSupply' in incoming()) || (incoming().placeOfSupply is string && incoming().placeOfSupply.size() <= 50)) &&
+                                 incoming().taxableValue is number && incoming().taxableValue >= 0 && incoming().taxableValue <= 1000000000 &&
+                                 incoming().igstAmount is number && incoming().igstAmount >= 0 && incoming().igstAmount <= 200000000 &&
+                                 incoming().cgstAmount is number && incoming().cgstAmount >= 0 && incoming().cgstAmount <= 200000000 &&
+                                 incoming().sgstAmount is number && incoming().sgstAmount >= 0 && incoming().sgstAmount <= 200000000 &&
+                                 incoming().invoiceValue is number && incoming().invoiceValue >= 0 && incoming().invoiceValue <= 1200000000 &&
+                                 (!('createdAt' in incoming()) || (incoming().createdAt is timestamp && incoming().createdAt <= request.time)) &&
+                                 incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId);
       }
     }
   }
